@@ -1,0 +1,14 @@
+.DS_Store
+.claude/
+logs/
+work/.DS_Store
+work/logs/
+work/joycontrol/.git/
+work/joycontrol-macos/.git/
+work/joycontrol-macos/.deriveddata/
+work/joycontrol-macos/.deriveddata_*/
+work/joycontrol-macos/logs/
+work/joycontrol-macos/logs_build_latest.log
+work/joycontrol-macos/.spm/
+__pycache__/
+*.pyc

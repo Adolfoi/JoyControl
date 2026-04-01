@@ -1,0 +1,27 @@
+{
+  "name": "FRLG02 Sweet Scent Shiny Hunt",
+  "notes": "Based on tangential-star Arduino FRLG02 timings. Detects shiny via 1.519s message timing difference. Config: party_count=6, sweet_scent_slot=1, battle_animation=OFF. Source: https://tangential-star.hatenablog.jp/entry/Arduino_pokemon_FRLG02_shinyhunt_using_SweetScent",
+  "steps": [
+    { "button": "X",     "duration_ms": 95, "wait_ms": 800,  "_comment": "Open menu" },
+    { "button": "RIGHT", "duration_ms": 95, "wait_ms": 30,   "_comment": "Move cursor to Pokemon" },
+    { "button": "A",     "duration_ms": 95, "wait_ms": 1600, "_comment": "Select Pokemon submenu" },
+    { "button": "UP",    "duration_ms": 95, "wait_ms": 100,  "repeat": 7, "_comment": "Navigate to slot 1 (Sweet Scent user)" },
+    { "button": "A",     "duration_ms": 95, "wait_ms": 500,  "_comment": "Select Pokemon" },
+    { "button": "DOWN",  "duration_ms": 95, "wait_ms": 400,  "_comment": "Navigate to Sweet Scent move" },
+    { "button": "A",     "duration_ms": 95, "wait_ms": 10,   "_comment": "Use Sweet Scent" },
+
+    { "duration_ms": 9300, "_comment": "Wait for wild encounter animation" },
+    { "button": "A",     "duration_ms": 95, "wait_ms": 10, "_comment": "Advance battle start message" },
+
+    { "duration_ms": 2800, "_comment": "Critical timing window - shiny detection" },
+    { "button": "RIGHT", "duration_ms": 95, "wait_ms": 20, "_comment": "Move cursor RIGHT (to Run if normal)" },
+    { "button": "DOWN",  "duration_ms": 95, "wait_ms": 20, "_comment": "Move cursor DOWN (stays on Run if normal, goes to attack move if shiny)" },
+
+    { "duration_ms": 2100, "_comment": "Wait for action to complete" },
+    { "button": "B",     "duration_ms": 95, "wait_ms": 300,  "_comment": "Dismiss message / cancel" },
+    { "button": "B",     "duration_ms": 95, "wait_ms": 2800, "_comment": "Close battle result text" },
+
+    { "button": "A",     "duration_ms": 95, "wait_ms": 1100, "_comment": "Confirm escape" },
+    { "button": "B",     "duration_ms": 95, "wait_ms": 2600, "_comment": "Return to overworld" }
+  ]
+}

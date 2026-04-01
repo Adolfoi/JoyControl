@@ -1,0 +1,71 @@
+FRLG02 Sweet Scent Shiny Hunt (macOS v2) - Preconditions
+
+Source basis:
+- tangential-star FRLG02 Sweet Scent shiny hunt article
+- logic adapted for macOS app + Pi bridge single-cycle execution
+
+Required game setup:
+1. Stand in grass/cave where Sweet Scent can trigger a wild encounter.
+2. Close the field menu with the cursor already on "Pokemon".
+3. Set button mode to LR.
+4. Set text speed to Fast.
+5. Set battle animation to Off.
+6. Keep at least one item category populated in the Bag so cursor behavior stays stable.
+7. The Sweet Scent Pokemon must not know other field-usable moves such as Cut, Flash, Dig, etc.
+8. Lead Pokemon should reliably escape from normal encounters.
+9. Lead Pokemon should not trigger an on-entry ability effect.
+10. This profile assumes hasAbility=0. If abilities such as Pressure/Intimidate can appear on entry, timings are not valid.
+11. Default timing assumes party_count=6 and sweet_scent_slot=1.
+
+macOS/Pi bridge operating rules:
+1. Use startup_sync first when the cursor/state may be unknown.
+2. Use the FRLG single-run action for the new macOS v2 profile.
+3. Dedicated FRLG loop is intentionally disabled for this profile.
+4. Reason: generic app-side looping cannot guarantee safe stop-on-shiny behavior without state/image detection.
+5. If a shiny appears, verify the battle screen manually before any further inputs.
+
+What this profile is designed to do:
+- Follow the same basic controller timing strategy as the source article.
+- Return to field on normal encounters.
+- Preserve a safer single-cycle flow on macOS/Pi bridge.
+
+What this profile does NOT guarantee:
+- Automatic shiny-safe looping without additional state detection.
+- Correct behavior if menu state, bag state, party count, slot, or timing assumptions differ.
+
+--------------------------------------------------
+
+FRLG02 あまいかおり色違い厳選 (macOS v2) - 前提条件
+
+参考元:
+- tangential-star 氏の FRLG02 あまいかおり色違い厳選記事
+- macOS アプリ + Pi bridge の単発実行向けにロジックを再構成
+
+ゲーム内の前提設定:
+1. あまいかおりで野生戦が発生する草むら・洞窟で待機してください。
+2. フィールドメニューを閉じる時点で、カーソルを「ポケモン」に合わせておいてください。
+3. ボタンモードは「LR」にしてください。
+4. 文字の速さは「はやい」にしてください。
+5. せんとうアニメは「みない」にしてください。
+6. バッグ内は少なくとも1つ以上のカテゴリにアイテムが入った状態にして、カーソル挙動がずれないようにしてください。
+7. あまいかおり要員には、いあいぎり・フラッシュ・あなをほる などのフィールドで使える別の技を持たせないでください。
+8. 先頭ポケモンは通常個体との戦闘から安定して逃げられる構成にしてください。
+9. 先頭ポケモンは、登場時に特性演出が入らない構成にしてください。
+10. このプロファイルは `hasAbility=0` 前提です。プレッシャー・いかく など登場時演出のある特性が発動する場合、タイミングは成立しません。
+11. 既定タイミングは `party_count=6`、`sweet_scent_slot=1` を前提にしています。
+
+macOS・Pi bridge 側の運用ルール:
+1. カーソル位置や状態が不明なときは、最初に `startup_sync` を実行してください。
+2. 新しい macOS v2 プロファイルでは、FRLG の単発実行アクションを使ってください。
+3. このプロファイルでは、専用の FRLG ループ機能を意図的に停止しています。
+4. 理由: 状態検出や画像検出なしの汎用ループでは、色違い時に安全に停止する保証ができないためです。
+5. 色違いが出た場合は、次の入力を入れる前に必ず手動で戦闘画面を確認してください。
+
+このプロファイルで狙っていること:
+- 参考記事と同じ基本的な入力タイミング戦略を踏襲します。
+- 通常個体の遭遇後はフィールドに戻る流れを想定しています。
+- macOS / Pi bridge 上で、より安全寄りの単発実行フローを維持します。
+
+このプロファイルで保証しないこと:
+- 追加の状態検出なしでの、色違い安全停止つき自動ループ。
+- メニュー状態、バッグ状態、手持ち数、スロット位置、タイミング前提がずれた場合の正しい動作。

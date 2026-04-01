@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	    App Sandbox is intentionally DISABLED.
+	    This app performs low-level Bluetooth HCI operations (WriteScanEnable,
+	    WriteClassOfDevice, WriteAuthenticationEnable, WriteSDP records) required
+	    to emulate a Nintendo Switch Pro Controller. These HCI commands are blocked
+	    by the macOS App Sandbox even with the Bluetooth entitlement, which prevents
+	    the host from becoming discoverable and the Switch from connecting.
+	-->
+	<key>com.apple.security.app-sandbox</key>
+	<false/>
+	<key>com.apple.security.device.bluetooth</key>
+	<true/>
+</dict>
+</plist>

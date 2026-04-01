@@ -1,0 +1,10 @@
+{
+  "name": "Mash A x5",
+  "steps": [
+    { "button": "A", "duration_ms": 80, "wait_ms": 120 },
+    { "button": "A", "duration_ms": 80, "wait_ms": 120 },
+    { "button": "A", "duration_ms": 80, "wait_ms": 120 },
+    { "button": "A", "duration_ms": 80, "wait_ms": 120 },
+    { "button": "A", "duration_ms": 80, "wait_ms": 120 }
+  ]
+}
