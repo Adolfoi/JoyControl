@@ -23,6 +23,7 @@ final class PiBridgeManager: ObservableObject {
 
     private var diagnosticsLines: [String] = []
     private var macroLoopTask: Task<Void, Never>?
+    private var loopCompletionSound: NSSound?
     private let logFileURL: URL
     private let historyDirectoryURL: URL
 
@@ -173,6 +174,14 @@ final class PiBridgeManager: ObservableObject {
             macroLoopRunning = true
             currentLoopIteration = 0
             let startedAt = Date()
+            let effectiveLoopCount: Int? = {
+                guard let loopCount, loopCount > 0 else { return nil }
+                return loopCount
+            }()
+            let effectiveMaxDuration: TimeInterval? = {
+                guard let maxDuration, maxDuration > 0 else { return nil }
+                return maxDuration
+            }()
             let loopLabel = label ?? URL(fileURLWithPath: filePath).lastPathComponent
             statusMessage = "Pi ループ開始: \(loopLabel)"
             appendDiagnostic("LOOP START \(loopLabel)")
@@ -209,18 +218,18 @@ final class PiBridgeManager: ObservableObject {
                     "port": portText,
                     "started_at": Self.isoTimestamp(startedAt),
                     "ended_at": Self.isoTimestamp(Date()),
-                    "max_iterations": loopCount as Any,
-                    "max_duration_seconds": maxDuration as Any
+                    "max_iterations": effectiveLoopCount as Any,
+                    "max_duration_seconds": effectiveMaxDuration as Any
                 ])
             }
 
             while !Task.isCancelled {
-                if let loopCount, currentLoopIteration >= loopCount {
+                if let effectiveLoopCount, currentLoopIteration >= effectiveLoopCount {
                     stopReason = "target-iterations-reached"
-                    statusMessage = "Pi ループ完了 (\(currentLoopIteration)/\(loopCount))"
+                    statusMessage = "Pi ループ完了 (\(currentLoopIteration)/\(effectiveLoopCount))"
                     break
                 }
-                if let maxDuration, Date().timeIntervalSince(startedAt) >= maxDuration {
+                if let effectiveMaxDuration, Date().timeIntervalSince(startedAt) >= effectiveMaxDuration {
                     stopReason = "max-duration-reached"
                     statusMessage = "Pi ループ停止: 時間上限に到達"
                     break
@@ -244,6 +253,11 @@ final class PiBridgeManager: ObservableObject {
                 stopReason = "cancelled"
             }
             appendDiagnostic("LOOP STOP reason=\(stopReason)")
+            playLoopCompletionSoundIfNeeded(
+                stopReason: stopReason,
+                hadFiniteLoopCount: effectiveLoopCount != nil,
+                hadFiniteMaxDuration: effectiveMaxDuration != nil
+            )
         }
     }
 
@@ -303,6 +317,27 @@ final class PiBridgeManager: ObservableObject {
         }
         payload["command"] = "run_macro"
         return try await sendRequest(payload)
+    }
+
+    private func playLoopCompletionSoundIfNeeded(
+        stopReason: String,
+        hadFiniteLoopCount: Bool,
+        hadFiniteMaxDuration: Bool
+    ) {
+        guard hadFiniteLoopCount || hadFiniteMaxDuration else { return }
+        guard stopReason == "target-iterations-reached" || stopReason == "max-duration-reached" else { return }
+
+        let preferredNames = ["Hero", "Glass"]
+        for name in preferredNames {
+            if let sound = NSSound(named: NSSound.Name(name)) {
+                sound.volume = 0.8
+                loopCompletionSound = sound
+                sound.play()
+                appendDiagnostic("LOOP COMPLETE SOUND -> \(name)")
+                return
+            }
+        }
+        appendDiagnostic("LOOP COMPLETE SOUND skipped: no matching system sound")
     }
 
     private func sendRequest(_ payload: [String: Any]) async throws -> [String: Any] {

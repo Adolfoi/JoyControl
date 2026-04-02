@@ -4,6 +4,7 @@
 //
 
 import Combine
+import GameController
 import os.log
 import SwiftUI
 import UniformTypeIdentifiers
@@ -254,6 +255,7 @@ struct ContentView: View {
     @State private var showDiagnostics: Bool = false
     @State private var selectedTab: SidebarTab = .macro
     @State private var pendingMacroLaunch: PendingMacroLaunch?
+    @StateObject private var macControllerManager = MacExternalControllerManager()
 
     var quickActions: [ControllerQuickActionTopLevel]
     @AppStorage("deviceAddress") private var deviceAddress: String = ""
@@ -308,6 +310,14 @@ struct ContentView: View {
         .onAppear {
             reloadJsonMacro()
             piBridgeManager.host = piRemoteManager.host
+            macControllerManager.onButtonPulse = { buttons, durationMs in
+                guard !piBridgeManager.macroLoopRunning else { return }
+                sendControllerButtons(buttons, durationInMs: durationMs)
+            }
+            macControllerManager.onStickPulse = { button, direction, durationMs in
+                guard !piBridgeManager.macroLoopRunning else { return }
+                sendStickDirection(button, direction, durationInMs: durationMs)
+            }
             runPendingMacroLaunchIfPossible()
         }
     }
@@ -799,7 +809,7 @@ struct ContentView: View {
                 piStageIndicator(
                     icon: "gamecontroller",
                     label: "Switch",
-                    active: piBridgeManager.connected || piRemoteManager.statusMessage.contains("接続済み")
+                    active: piRemoteManager.controllerConnected
                 )
                 Image(systemName: "arrow.right")
                     .font(.system(size: 9))
@@ -1115,7 +1125,7 @@ struct ContentView: View {
     // MARK: - Helpers
 
     private var remoteConnectionStatusColor: Color {
-        if piBridgeManager.connected || piRemoteManager.statusMessage.contains("接続済み") { return DS.success }
+        if piRemoteManager.controllerConnected { return DS.success }
         if piRemoteManager.awaitingRegistration { return DS.warning }
         if piRemoteManager.currentMode == .pairing && piRemoteManager.bridgeRunning { return DS.accentBlue }
         if piRemoteManager.bridgeRunning { return DS.warning }
@@ -1123,7 +1133,7 @@ struct ContentView: View {
     }
 
     private var remoteConnectionStatusText: String {
-        if piBridgeManager.connected || piRemoteManager.statusMessage.contains("接続済み") { return "Pi接続済み" }
+        if piRemoteManager.controllerConnected { return "Pi接続済み" }
         if piRemoteManager.awaitingRegistration { return "A待ち" }
         if piRemoteManager.currentMode == .pairing && piRemoteManager.bridgeRunning { return "Pi待機中" }
         if piRemoteManager.bridgeRunning { return "Pi起動済み" }
@@ -1419,7 +1429,6 @@ struct ContentView: View {
     private func runPendingMacroLaunchIfPossible() {
         guard let pendingMacroLaunch else { return }
         let readyForMacro = piRemoteManager.controllerConnected
-            || piRemoteManager.statusMessage.contains("接続済み")
         guard readyForMacro else { return }
 
         self.pendingMacroLaunch = nil
@@ -1494,7 +1503,7 @@ struct ContentView: View {
             if piRemoteManager.awaitingRegistration {
                 _ = await piRemoteManager.sendPairingRegistrationPulse(repeatCount: 2)
             }
-            if piRemoteManager.controllerConnected || piRemoteManager.statusMessage.contains("接続済み") {
+            if piRemoteManager.controllerConnected {
                 piBridgeManager.ping()
                 return true
             }
@@ -1533,7 +1542,7 @@ struct ContentView: View {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 _ = await piRemoteManager.refreshStatus()
                 piBridgeManager.host = piRemoteManager.host
-                if piRemoteManager.controllerConnected || piRemoteManager.statusMessage.contains("接続済み") {
+                if piRemoteManager.controllerConnected {
                     piBridgeManager.connected = true
                     piBridgeManager.statusMessage = "Pi と Switch の再接続が完了しました"
                     runPendingMacroLaunchIfPossible()
@@ -1577,7 +1586,7 @@ struct ContentView: View {
             _ = await piRemoteManager.refreshStatus()
             piBridgeManager.host = piRemoteManager.host
 
-            if piRemoteManager.controllerConnected || piRemoteManager.statusMessage.contains("接続済み") {
+            if piRemoteManager.controllerConnected {
                 piBridgeManager.connected = true
                 piBridgeManager.statusMessage = "Pi と Switch は接続済みです"
                 runPendingMacroLaunchIfPossible()
@@ -1673,7 +1682,7 @@ struct ContentView: View {
         if piRemoteManager.waitingForSwitch {
             return "Switch で Change Grip/Order を開いてください。必要な L+R は内部で処理します"
         }
-        if piRemoteManager.statusMessage.contains("接続済み") {
+        if piRemoteManager.controllerConnected {
             return "Pi と Switch は接続済み - マクロ実行可能"
         }
         if piRemoteManager.currentMode == .pairing {
@@ -1702,6 +1711,197 @@ private struct LabeledField<Content: View>: View {
             .cornerRadius(6)
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DS.border, lineWidth: 1))
             .foregroundColor(DS.text2)
+    }
+}
+
+@MainActor
+final class MacExternalControllerManager: ObservableObject {
+    @Published private(set) var activeControllerName: String = ""
+    @Published private(set) var controllerConnected: Bool = false
+
+    var onButtonPulse: (([ControllerButton], Int) -> Void)?
+    var onStickPulse: ((ControllerButton, StickDirection, Int) -> Void)?
+
+    private var observers: [NSObjectProtocol] = []
+    private var pollTask: Task<Void, Never>?
+    private var lastButtonSentAt: [String: Date] = [:]
+    private var lastStickSentAt: [String: Date] = [:]
+    private let repeatInterval: TimeInterval = 0.14
+    private let stickThreshold: Float = 0.45
+    private let triggerThreshold: Float = 0.55
+
+    init() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(
+            forName: .GCControllerDidConnect,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in
+                self?.handleControllerConnect(note.object as? GCController)
+            }
+        })
+        observers.append(center.addObserver(
+            forName: .GCControllerDidDisconnect,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in
+                self?.handleControllerDisconnect(note.object as? GCController)
+            }
+        })
+        refreshActiveController(preferred: GCController.controllers().first)
+    }
+
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        pollTask?.cancel()
+    }
+
+    private func handleControllerConnect(_ controller: GCController?) {
+        refreshActiveController(preferred: controller)
+    }
+
+    private func handleControllerDisconnect(_ controller: GCController?) {
+        if let controller, controller.vendorName == activeControllerName {
+            clearCachedInputs()
+        }
+        refreshActiveController(preferred: nil)
+    }
+
+    private func refreshActiveController(preferred: GCController?) {
+        let allControllers = GCController.controllers()
+        let nextController = [preferred]
+            .compactMap { $0 }
+            .first(where: { $0.extendedGamepad != nil })
+            ?? allControllers.first(where: { $0.extendedGamepad != nil })
+
+        controllerConnected = nextController != nil
+        activeControllerName = nextController?.vendorName ?? ""
+
+        if nextController == nil {
+            clearCachedInputs()
+            pollTask?.cancel()
+            pollTask = nil
+            return
+        }
+
+        if pollTask == nil || pollTask?.isCancelled == true {
+            startPolling()
+        }
+    }
+
+    private func startPolling() {
+        pollTask?.cancel()
+        pollTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                self.pollCurrentControllerState()
+                try? await Task.sleep(nanoseconds: 90_000_000)
+            }
+        }
+    }
+
+    private func pollCurrentControllerState() {
+        guard let controller = GCController.controllers().first(where: { $0.extendedGamepad != nil }),
+              let gamepad = controller.extendedGamepad
+        else {
+            controllerConnected = false
+            activeControllerName = ""
+            clearCachedInputs()
+            return
+        }
+
+        controllerConnected = true
+        activeControllerName = controller.vendorName ?? "Game Controller"
+
+        sendButtonIfNeeded("face-bottom", pressed: gamepad.buttonA.isPressed, mappedTo: .b)
+        sendButtonIfNeeded("face-right", pressed: gamepad.buttonB.isPressed, mappedTo: .a)
+        sendButtonIfNeeded("face-left", pressed: gamepad.buttonX.isPressed, mappedTo: .y)
+        sendButtonIfNeeded("face-top", pressed: gamepad.buttonY.isPressed, mappedTo: .x)
+
+        sendButtonIfNeeded("dpad-up", pressed: gamepad.dpad.up.isPressed, mappedTo: .up)
+        sendButtonIfNeeded("dpad-down", pressed: gamepad.dpad.down.isPressed, mappedTo: .down)
+        sendButtonIfNeeded("dpad-left", pressed: gamepad.dpad.left.isPressed, mappedTo: .left)
+        sendButtonIfNeeded("dpad-right", pressed: gamepad.dpad.right.isPressed, mappedTo: .right)
+
+        sendButtonIfNeeded("left-shoulder", pressed: gamepad.leftShoulder.isPressed, mappedTo: .l)
+        sendButtonIfNeeded("right-shoulder", pressed: gamepad.rightShoulder.isPressed, mappedTo: .r)
+        sendButtonIfNeeded("left-trigger", pressed: gamepad.leftTrigger.value >= triggerThreshold, mappedTo: .zl)
+        sendButtonIfNeeded("right-trigger", pressed: gamepad.rightTrigger.value >= triggerThreshold, mappedTo: .zr)
+
+        sendButtonIfNeeded("button-menu", pressed: gamepad.buttonMenu.isPressed, mappedTo: .minus)
+        if let buttonOptions = gamepad.buttonOptions {
+            sendButtonIfNeeded("button-options", pressed: buttonOptions.isPressed, mappedTo: .plus)
+        }
+        if let buttonHome = gamepad.buttonHome {
+            sendButtonIfNeeded("button-home", pressed: buttonHome.isPressed, mappedTo: .home)
+        }
+
+        sendStickIfNeeded(
+            "left-stick",
+            direction: stickDirection(x: gamepad.leftThumbstick.xAxis.value, y: gamepad.leftThumbstick.yAxis.value),
+            mappedTo: .leftStick
+        )
+        sendStickIfNeeded(
+            "right-stick",
+            direction: stickDirection(x: gamepad.rightThumbstick.xAxis.value, y: gamepad.rightThumbstick.yAxis.value),
+            mappedTo: .rightStick
+        )
+    }
+
+    private func sendButtonIfNeeded(_ key: String, pressed: Bool, mappedTo button: ControllerButton) {
+        guard pressed else {
+            lastButtonSentAt.removeValue(forKey: key)
+            return
+        }
+
+        let now = Date()
+        if let lastSentAt = lastButtonSentAt[key], now.timeIntervalSince(lastSentAt) < repeatInterval {
+            return
+        }
+        lastButtonSentAt[key] = now
+        onButtonPulse?([button], 100)
+    }
+
+    private func sendStickIfNeeded(_ key: String, direction: StickDirection?, mappedTo button: ControllerButton) {
+        guard let direction else {
+            lastStickSentAt.removeValue(forKey: key)
+            return
+        }
+
+        let now = Date()
+        if let lastSentAt = lastStickSentAt[key], now.timeIntervalSince(lastSentAt) < repeatInterval {
+            return
+        }
+        lastStickSentAt[key] = now
+        onStickPulse?(button, direction, 110)
+    }
+
+    private func clearCachedInputs() {
+        lastButtonSentAt.removeAll()
+        lastStickSentAt.removeAll()
+    }
+
+    private func stickDirection(x: Float, y: Float) -> StickDirection? {
+        let absX = abs(x)
+        let absY = abs(y)
+        guard absX >= stickThreshold || absY >= stickThreshold else { return nil }
+
+        let horizontal: Int = x > stickThreshold ? 1 : (x < -stickThreshold ? -1 : 0)
+        let vertical: Int = y > stickThreshold ? 1 : (y < -stickThreshold ? -1 : 0)
+
+        switch (horizontal, vertical) {
+        case (0, 1): return .top
+        case (0, -1): return .bottom
+        case (1, 0): return .right
+        case (-1, 0): return .left
+        case (1, 1): return .topRight
+        case (1, -1): return .bottomRight
+        case (-1, -1): return .bottomLeft
+        case (-1, 1): return .topLeft
+        default: return nil
+        }
     }
 }
 

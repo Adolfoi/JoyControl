@@ -19,6 +19,17 @@
 - python
 - joycontrol
 
+## Suggested Update Text
+
+Latest update:
+
+- Fixed several connection and reconnection bugs in the macOS app
+- Improved Pi-side macro loop stability
+- Added a friendly system sound when a finite loop finishes normally
+- Added support for forwarding input from a controller connected directly to the Mac
+- Controllers such as a PS5 controller can now be used through the full chain:
+  `Mac controller -> JoyControl macOS app -> Raspberry Pi -> Nintendo Switch`
+
 ## Before Publishing
 
 - Confirm the repository visibility you want

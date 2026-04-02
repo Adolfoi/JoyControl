@@ -55,16 +55,6 @@ final class PiRemoteManager: ObservableObject {
         "\(user.trimmingCharacters(in: .whitespacesAndNewlines))@\(host.trimmingCharacters(in: .whitespacesAndNewlines))"
     }
 
-    nonisolated private static func publicRepoPath(_ relativePath: String) -> String {
-        let sourceURL = URL(fileURLWithPath: #filePath)
-        let repoRoot = sourceURL
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        return repoRoot.appendingPathComponent(relativePath).path
-    }
-
     func refreshStatus() async -> Bool {
         await runWithBusyState("Pi の状態を確認中...") {
             let output = try await self.runRemoteCommand(self.statusCommand(), timeout: 30)
@@ -110,11 +100,14 @@ final class PiRemoteManager: ObservableObject {
         }
 
         currentMode = mode
+        controllerConnected = false
+        awaitingRegistration = false
         if mode == .pairing {
             statusMessage = "Pi ペアリング待機を起動しています..."
             waitingForSwitch = true
         } else {
             statusMessage = "Pi 再接続を開始しています..."
+            waitingForSwitch = false
         }
 
         let sshReady = await verifySSHConnection()
@@ -166,11 +159,11 @@ final class PiRemoteManager: ObservableObject {
             executable: true
         )
         try await deployRemoteRepoFile(
-            localPath: Self.publicRepoPath("Pi/joycontrol/server.py"),
+            localPath: "/Users/adolfoi/Documents/VeryImportant/AppDevelopment/macOSApp/PokeMacro/work/joycontrol/joycontrol/server.py",
             remotePath: "~/joycontrol/joycontrol/server.py"
         )
         try await deployRemoteRepoFile(
-            localPath: Self.publicRepoPath("Pi/joycontrol/protocol.py"),
+            localPath: "/Users/adolfoi/Documents/VeryImportant/AppDevelopment/macOSApp/PokeMacro/work/joycontrol/joycontrol/protocol.py",
             remotePath: "~/joycontrol/joycontrol/protocol.py"
         )
         _ = try await runRemoteCommand("python3 -c \"from pathlib import Path; Path('~/joycontrol/logs').expanduser().mkdir(parents=True, exist_ok=True); print('DEPLOY_LOGS_OK')\"", timeout: 10)
@@ -844,12 +837,13 @@ final class PiRemoteManager: ObservableObject {
         import argparse, base64, json, socket, time
         from pathlib import Path
 
-        def send_request(host, port, payload, retry_seconds=0.0):
+        def send_request(host, port, payload, retry_seconds=0.0, response_timeout_seconds=25.0):
             deadline = time.time() + max(0.0, float(retry_seconds))
             last_error = None
             while True:
                 try:
                     with socket.create_connection((host, port), timeout=10) as sock:
+                        sock.settimeout(max(1.0, float(response_timeout_seconds)))
                         sock.sendall(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                         sock.shutdown(socket.SHUT_WR)
                         response = sock.recv(1024 * 1024)
@@ -870,9 +864,16 @@ final class PiRemoteManager: ObservableObject {
             parser.add_argument("--payload-base64")
             parser.add_argument("--ping", action="store_true")
             parser.add_argument("--retry-seconds", type=float, default=0.0)
+            parser.add_argument("--response-timeout-seconds", type=float, default=25.0)
             args = parser.parse_args()
             if args.ping:
-                response = send_request(args.host, args.port, {"command": "ping"}, retry_seconds=args.retry_seconds)
+                response = send_request(
+                    args.host,
+                    args.port,
+                    {"command": "ping"},
+                    retry_seconds=args.retry_seconds,
+                    response_timeout_seconds=args.response_timeout_seconds,
+                )
             else:
                 if args.payload_base64:
                     payload = json.loads(base64.b64decode(args.payload_base64).decode("utf-8"))
@@ -881,7 +882,13 @@ final class PiRemoteManager: ObservableObject {
                         raise SystemExit("--file required unless --ping or --payload-base64 is used.")
                     payload = json.loads(args.file.read_text(encoding="utf-8"))
                 payload["command"] = "run_macro"
-                response = send_request(args.host, args.port, payload, retry_seconds=args.retry_seconds)
+                response = send_request(
+                    args.host,
+                    args.port,
+                    payload,
+                    retry_seconds=args.retry_seconds,
+                    response_timeout_seconds=args.response_timeout_seconds,
+                )
             print(json.dumps(response, ensure_ascii=False, indent=2))
 
         if __name__ == "__main__":
@@ -1151,10 +1158,57 @@ final class PiRemoteManager: ObservableObject {
     private func runBridgePayload(_ payload: [String: Any], timeout: Int, retrySeconds: Double = 0) async throws -> String {
         let payloadData = try JSONSerialization.data(withJSONObject: payload, options: [])
         let encodedPayload = payloadData.base64EncodedString()
-        let command = """
-        sh -lc 'cd ~/joycontrol && python3 scripts/macro_bridge_client.py --host 127.0.0.1 --port 18864 --payload-base64 "\(encodedPayload)" --retry-seconds \(String(format: "%.1f", retrySeconds))'
+        let responseTimeout = max(25, timeout - 5)
+        let primaryCommand = """
+        sh -lc 'cd ~/joycontrol && python3 scripts/macro_bridge_client.py --host 127.0.0.1 --port 18864 --payload-base64 "\(encodedPayload)" --retry-seconds \(String(format: "%.1f", retrySeconds)) --response-timeout-seconds \(responseTimeout)'
         """
-        return try await runRemoteCommand(command, timeout: timeout)
+
+        do {
+            return try await runRemoteCommand(primaryCommand, timeout: timeout)
+        } catch {
+            let errorText = error.localizedDescription
+            guard errorText.contains("unrecognized arguments: --response-timeout-seconds") else {
+                throw error
+            }
+
+            appendDiagnostic("BRIDGE PAYLOAD fallback -> legacy macro_bridge_client.py detected")
+            let legacyScript = """
+            import base64
+            import json
+            import socket
+            import time
+
+            payload = json.loads(base64.b64decode("\(encodedPayload)").decode("utf-8"))
+            deadline = time.time() + max(0.0, \(String(format: "%.1f", retrySeconds)))
+            response_timeout = max(1.0, \(responseTimeout).0)
+
+            while True:
+                sock = None
+                try:
+                    sock = socket.create_connection(("127.0.0.1", 18864), 10)
+                    sock.settimeout(response_timeout)
+                    sock.sendall(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                    sock.shutdown(socket.SHUT_WR)
+                    response = sock.recv(1048576)
+                    print(response.decode("utf-8"))
+                    break
+                except (ConnectionRefusedError, TimeoutError, OSError):
+                    if time.time() >= deadline:
+                        raise
+                    time.sleep(0.25)
+                finally:
+                    if sock is not None:
+                        try:
+                            sock.close()
+                        except Exception:
+                            pass
+            """
+            let encodedLegacyScript = Data(legacyScript.utf8).base64EncodedString()
+            let inlineLegacyCompatibleCommand = """
+            sh -lc 'cd ~/joycontrol && python3 -c "import base64; exec(base64.b64decode(\\"\(encodedLegacyScript)\\").decode(\\"utf-8\\"))"'
+            """
+            return try await runRemoteCommand(inlineLegacyCompatibleCommand, timeout: timeout)
+        }
     }
 
     func sendBridgePayloadForMacro(_ payload: [String: Any], timeout: Int = 30, retrySeconds: Double = 8) async throws -> [String: Any] {
@@ -1240,12 +1294,17 @@ final class PiRemoteManager: ObservableObject {
             if mode == .pairing {
                 return true
             }
-            if currentMode == .reconnect {
+            if currentMode == .reconnect && controllerConnected {
                 return true
+            }
+            if currentMode == .reconnect {
+                statusMessage = "Pi 再接続待機中です。Switch 側の接続完了を待っています。"
+                appendDiagnostic("ENSURE skipped: reconnect bridge active but controller not connected yet")
+                return false
             }
             if currentMode == .pairing {
                 if awaitingRegistration {
-                    statusMessage = "ペアリング中です。先に L+R 登録を完了してください。"
+                    statusMessage = "登録中です。Switch でコントローラーを選び、表示されたら A を押してください。"
                 } else if waitingForSwitch {
                     statusMessage = "ペアリング待機中です。Switch で Change Grip/Order を開いてください。"
                 } else {
@@ -1404,7 +1463,7 @@ final class PiRemoteManager: ObservableObject {
             statusMessage = "登録用の一時接続中です。A を押して接続を確定してください"
             currentMode = .pairing
         } else if awaitingRegistration {
-            statusMessage = "Pi と Switch は接続中です。L+R 登録を送信します..."
+            statusMessage = "登録中です。Switch でコントローラーを選び、表示されたら A を押してください。"
             currentMode = .pairing
         } else if linkKeyMissing && bridgeRunning {
             statusMessage = "ペアリングが必要です。Switch で「コントローラーの持ち方/順番を変える」を開いてください。"

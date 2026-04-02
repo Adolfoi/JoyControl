@@ -1,10 +1,6 @@
 {
-  "name": "Mash A x5",
+  "name": "Mash A Continuous",
   "steps": [
-    { "button": "A", "duration_ms": 80, "wait_ms": 120 },
-    { "button": "A", "duration_ms": 80, "wait_ms": 120 },
-    { "button": "A", "duration_ms": 80, "wait_ms": 120 },
-    { "button": "A", "duration_ms": 80, "wait_ms": 120 },
-    { "button": "A", "duration_ms": 80, "wait_ms": 120 }
+    { "button": "A", "duration_ms": 30, "wait_ms": 0, "repeat": 200 }
   ]
 }

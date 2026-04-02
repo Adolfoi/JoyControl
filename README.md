@@ -10,6 +10,15 @@ JoyControl is a macOS app and Raspberry Pi bridge for sending controller input a
 
 This repository is organized so that you can publish it on GitHub without local machine paths or personal setup details.
 
+### Latest Update
+
+- Fixed several connection and reconnection bugs in the macOS app
+- Improved Pi-side macro loop stability and completion handling
+- Added a bright, friendly system sound when a finite loop finishes normally
+- Added support for forwarding input from a controller connected directly to the Mac
+- Controllers such as a PS5 controller can now be used through the full chain:
+  `Mac controller -> JoyControl macOS app -> Raspberry Pi -> Nintendo Switch`
+
 ### Overview
 
 JoyControl is built around two parts:
@@ -176,6 +185,16 @@ This project builds on top of the excellent upstream `joycontrol` work:
 JoyControl は、Nintendo Switch へコントローラー入力や JSON ベースのマクロを送るための、macOS アプリと Raspberry Pi ブリッジで構成されたプロジェクトです。Mac 側は UI、接続フロー、診断、マクロ操作を担当し、Raspberry Pi 側は Pro Controller として振る舞う Bluetooth ブリッジとして動作します。
 
 このリポジトリは、ローカル環境の絶対パスや個人向けメモを含めず、そのまま GitHub で公開しやすいように整理しています。
+
+### 最新アップデート
+
+- macOS アプリ側の接続・再接続まわりの不具合を修正
+- Pi 実行マクロのループ安定性と完了処理を改善
+- 有限ループが正常完了したときに、明るくやさしいシステム音を鳴らすように対応
+- Mac に直接つないだゲームコントローラー入力の転送に対応
+- これにより、PS5 コントローラーなどを
+  `Macコントローラー -> JoyControl macOSアプリ -> Raspberry Pi -> Nintendo Switch`
+  の流れで使えるようになりました
 
 ### 概要
 
